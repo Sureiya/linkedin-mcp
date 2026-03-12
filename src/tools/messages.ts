@@ -25,10 +25,7 @@ export function registerMessageTools(
       });
 
       await page
-        .waitForSelector(
-          ".msg-conversations-container__conversations-list, .msg-conversation-listitem",
-          { timeout: 15_000 }
-        )
+        .waitForSelector(".msg-conversation-listitem", { timeout: 15_000 })
         .catch(() => {});
 
       // Let conversation list fully render
@@ -36,7 +33,7 @@ export function registerMessageTools(
 
       const conversations = await page.evaluate((max: number) => {
         const items = document.querySelectorAll(
-          ".msg-conversation-listitem, .msg-conversation-card"
+          ".msg-conversation-listitem:not(.msg-conversation-card--occluded)"
         );
         const results: Array<{
           index: number;
@@ -45,23 +42,32 @@ export function registerMessageTools(
           timestamp: string;
         }> = [];
 
-        for (const [i, item] of Array.from(items).slice(0, max).entries()) {
+        const seen = new Set<string>();
+        let idx = 0;
+        for (const item of Array.from(items)) {
+          if (idx >= max) break;
+
           const nameEl = item.querySelector(
-            ".msg-conversation-listitem__participant-names, .msg-conversation-card__participant-names"
+            "[class*='participant-names']"
           );
           const lastMsgEl = item.querySelector(
-            ".msg-conversation-card__message-snippet, .msg-conversation-listitem__message-snippet"
+            "[class*='message-snippet']"
           );
           const timeEl = item.querySelector(
-            ".msg-conversation-listitem__time-stamp, .msg-conversation-card__time-stamp"
+            "[class*='time-stamp']"
           );
 
-          results.push({
-            index: i,
-            name: nameEl?.textContent?.trim() ?? "Unknown",
-            lastMessage: lastMsgEl?.textContent?.trim() ?? "",
-            timestamp: timeEl?.textContent?.trim() ?? "",
-          });
+          const name = nameEl?.textContent?.trim() ?? "Unknown";
+          const lastMessage = lastMsgEl?.textContent?.trim() ?? "";
+          const timestamp = timeEl?.textContent?.trim() ?? "";
+
+          // Deduplicate by name+snippet+timestamp
+          const key = `${name}|${lastMessage}|${timestamp}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          results.push({ index: idx, name, lastMessage, timestamp });
+          idx++;
         }
         return results;
       }, limit);
@@ -116,70 +122,87 @@ export function registerMessageTools(
           waitUntil: "domcontentloaded",
         });
         await page
-          .waitForSelector(
-            ".msg-conversation-listitem, .msg-conversation-card",
-            { timeout: 15_000 }
-          )
+          .waitForSelector(".msg-conversation-listitem", { timeout: 15_000 })
           .catch(() => {});
         await page.waitForTimeout(2000);
       }
 
       // Click the conversation at the given index
-      const items = await page.$$(
-        ".msg-conversation-listitem, .msg-conversation-card"
+      // Deduplicate the same way as get_conversations to keep indices in sync
+      const allItems = await page.$$(
+        ".msg-conversation-listitem:not(.msg-conversation-card--occluded)"
       );
+      const uniqueItems: typeof allItems = [];
+      const seenKeys = new Set<string>();
+      for (const item of allItems) {
+        const key = await item.evaluate((el) => {
+          const name = el.querySelector("[class*='participant-names']")?.textContent?.trim() ?? "";
+          const snippet = el.querySelector("[class*='message-snippet']")?.textContent?.trim() ?? "";
+          const ts = el.querySelector("[class*='time-stamp']")?.textContent?.trim() ?? "";
+          return `${name}|${snippet}|${ts}`;
+        });
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          uniqueItems.push(item);
+        }
+      }
 
-      if (conversationIndex >= items.length) {
+      if (conversationIndex >= uniqueItems.length) {
         return {
           content: [
             {
               type: "text" as const,
-              text: `Conversation index ${conversationIndex} out of range. Only ${items.length} conversations available.`,
+              text: `Conversation index ${conversationIndex} out of range. Only ${uniqueItems.length} conversations available.`,
             },
           ],
         };
       }
 
-      await items[conversationIndex].click();
+      await uniqueItems[conversationIndex].click();
 
       // Wait for message thread to load
       await page
-        .waitForSelector(".msg-s-message-list-content, .msg-s-message-list", {
-          timeout: 15_000,
-        })
+        .waitForSelector(".msg-s-message-list-content", { timeout: 15_000 })
         .catch(() => {});
       await page.waitForTimeout(2000);
 
       const messages = await page.evaluate((max: number) => {
-        const msgEls = document.querySelectorAll(
-          ".msg-s-message-list__event, .msg-s-event-listitem"
-        );
+        const msgEls = document.querySelectorAll(".msg-s-event-listitem");
         const results: Array<{
           sender: string;
           body: string;
           timestamp: string;
         }> = [];
 
+        const seen = new Set<string>();
         // Get the most recent messages (from the end)
         const allMsgs = Array.from(msgEls);
         const slice = allMsgs.slice(-max);
 
         for (const msg of slice) {
           const senderEl = msg.querySelector(
-            ".msg-s-message-group__name, .msg-s-message-group__profile-link"
+            "[class*='message-group__name'], [class*='message-group__profile-link']"
           );
           const bodyEl = msg.querySelector(
-            ".msg-s-event-listitem__body, .msg-s-event__content"
+            "[class*='event-listitem__body'], [class*='event__content']"
           );
           const timeEl = msg.querySelector(
-            ".msg-s-message-list__time-heading, time"
+            "[class*='time-heading'], time"
           );
 
-          results.push({
-            sender: senderEl?.textContent?.trim() ?? "Unknown",
-            body: bodyEl?.textContent?.trim() ?? "",
-            timestamp: timeEl?.textContent?.trim() ?? "",
-          });
+          const sender = senderEl?.textContent?.trim() ?? "Unknown";
+          const body = bodyEl?.textContent?.trim() ?? "";
+          const timestamp = timeEl?.textContent?.trim() ?? "";
+
+          if (!body) continue;
+
+          // Deduplicate by sender+body (timestamps can differ for the same message
+          // due to date headings vs individual time elements)
+          const key = `${sender}|${body}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+
+          results.push({ sender, body, timestamp });
         }
         return results;
       }, limit);
