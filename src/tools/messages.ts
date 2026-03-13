@@ -196,9 +196,10 @@ export function registerMessageTools(
 
           if (!body) continue;
 
-          // Deduplicate by sender+body (timestamps can differ for the same message
-          // due to date headings vs individual time elements)
-          const key = `${sender}|${body}`;
+          // Deduplicate by sender+body+timestamp to avoid dropping messages with
+          // the same text (e.g. two "OK" replies). Non-message date-heading elements
+          // are already excluded by the `!body` guard above.
+          const key = `${sender}|${body}|${timestamp}`;
           if (seen.has(key)) continue;
           seen.add(key);
 

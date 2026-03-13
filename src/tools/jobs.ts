@@ -44,7 +44,10 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
           jobId: string;
         }> = [];
 
-        for (const card of Array.from(cards).slice(0, max)) {
+        const seen = new Set<string>();
+        for (const card of Array.from(cards)) {
+          if (results.length >= max) break;
+
           const titleEl = card.querySelector(
             ".job-card-list__title, .job-card-container__link"
           );
@@ -57,6 +60,11 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
 
           const href = titleEl?.getAttribute("href") ?? "";
           const jobIdMatch = href.match(/\/jobs\/view\/(\d+)/);
+          const jobId = jobIdMatch?.[1] ?? "";
+
+          // Skip duplicates that arise when both parent and child elements match the selector
+          if (jobId && seen.has(jobId)) continue;
+          if (jobId) seen.add(jobId);
 
           // Use firstElementChild to avoid the duplicate "with verification" aria text
           const title =
@@ -71,7 +79,7 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
             url: href
               ? `https://www.linkedin.com${href.split("?")[0]}`
               : "Unknown",
-            jobId: jobIdMatch?.[1] ?? "",
+            jobId,
           });
         }
         return results;
@@ -136,7 +144,10 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
           jobId: string;
         }> = [];
 
-        for (const card of Array.from(cards).slice(0, max)) {
+        const seen = new Set<string>();
+        for (const card of Array.from(cards)) {
+          if (results.length >= max) break;
+
           const titleEl = card.querySelector(
             ".job-card-list__title, .job-card-container__link"
           );
@@ -149,6 +160,11 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
 
           const href = titleEl?.getAttribute("href") ?? "";
           const jobIdMatch = href.match(/\/jobs\/view\/(\d+)/);
+          const jobId = jobIdMatch?.[1] ?? "";
+
+          // Skip duplicates that arise when both parent and child elements match the selector
+          if (jobId && seen.has(jobId)) continue;
+          if (jobId) seen.add(jobId);
 
           const title =
             (titleEl?.firstElementChild as HTMLElement)?.innerText?.trim() ||
@@ -162,7 +178,7 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
             url: href
               ? `https://www.linkedin.com${href.split("?")[0]}`
               : "Unknown",
-            jobId: jobIdMatch?.[1] ?? "",
+            jobId,
           });
         }
         return results;
@@ -206,6 +222,19 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
         { waitUntil: "domcontentloaded" }
       );
 
+      // Detect redirect to jobs home when the job ID is invalid or the posting was removed
+      const jobPageUrl = page.url();
+      if (!jobPageUrl.includes(`/jobs/view/${jobId}`)) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Job ${jobId} not found. It may have been removed or the ID is invalid.`,
+            },
+          ],
+        };
+      }
+
       await page
         .waitForSelector(".jobs-unified-top-card, .job-details-jobs-unified-top-card__job-title", {
           timeout: 15_000,
@@ -213,8 +242,16 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
         .catch(() => {});
 
       // Expand truncated description if "Show more" button is present
-      await page.$eval(".jobs-description__footer-button", (btn: HTMLElement) => btn.click())
-        .catch(() => {});
+      const expanded = await page.$eval(".jobs-description__footer-button", (btn: HTMLElement) => {
+        btn.click();
+        return true;
+      }).catch(() => false);
+
+      // Wait for the button to disappear after the description expands
+      if (expanded) {
+        await page.waitForSelector(".jobs-description__footer-button", { state: "hidden", timeout: 3_000 })
+          .catch(() => {});
+      }
 
       const job = await page.evaluate(() => {
         const title =

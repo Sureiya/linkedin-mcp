@@ -68,7 +68,12 @@ export class LinkedInBrowser {
     });
 
     const url = this.page.url();
-    if (url.includes("/login") || url.includes("/authwall")) {
+    if (
+      url.includes("/login") ||
+      url.includes("/authwall") ||
+      url.includes("/checkpoint/") ||
+      url.includes("/uas/login")
+    ) {
       await this.close();
       throw new Error(
         "LinkedIn auth expired. Run `npm run login` in the linkedin-mcp directory to re-authenticate."
