@@ -58,8 +58,14 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
           const href = titleEl?.getAttribute("href") ?? "";
           const jobIdMatch = href.match(/\/jobs\/view\/(\d+)/);
 
+          // Use firstElementChild to avoid the duplicate "with verification" aria text
+          const title =
+            (titleEl?.firstElementChild as HTMLElement)?.innerText?.trim() ||
+            titleEl?.textContent?.trim() ||
+            "Unknown";
+
           results.push({
-            title: titleEl?.textContent?.trim() ?? "Unknown",
+            title,
             company: companyEl?.textContent?.trim() ?? "Unknown",
             location: locationEl?.textContent?.trim() ?? "Unknown",
             url: href
@@ -144,8 +150,13 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
           const href = titleEl?.getAttribute("href") ?? "";
           const jobIdMatch = href.match(/\/jobs\/view\/(\d+)/);
 
+          const title =
+            (titleEl?.firstElementChild as HTMLElement)?.innerText?.trim() ||
+            titleEl?.textContent?.trim() ||
+            "Unknown";
+
           results.push({
-            title: titleEl?.textContent?.trim() ?? "Unknown",
+            title,
             company: companyEl?.textContent?.trim() ?? "Unknown",
             location: locationEl?.textContent?.trim() ?? "Unknown",
             url: href
@@ -201,6 +212,10 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
         })
         .catch(() => {});
 
+      // Expand truncated description if "Show more" button is present
+      await page.$eval(".jobs-description__footer-button", (btn: HTMLElement) => btn.click())
+        .catch(() => {});
+
       const job = await page.evaluate(() => {
         const title =
           document.querySelector(
@@ -212,10 +227,13 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
             ".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name"
           )?.textContent?.trim() ?? "Unknown";
 
-        const location =
-          document.querySelector(
-            ".job-details-jobs-unified-top-card__bullet, .jobs-unified-top-card__bullet"
-          )?.textContent?.trim() ?? "Unknown";
+        // Location lives in the primary description container; take text before the first ·
+        const primaryDesc = document.querySelector(
+          ".job-details-jobs-unified-top-card__primary-description-container"
+        );
+        const location = primaryDesc
+          ? primaryDesc.textContent?.trim().split("·")[0].trim() ?? "Unknown"
+          : "Unknown";
 
         const description =
           document.querySelector(
