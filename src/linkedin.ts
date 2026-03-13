@@ -45,7 +45,18 @@ export class LinkedInBrowser {
       );
     }
 
-    this.browser = await this.spawnAndConnect(true);
+    // Use Playwright's bundled Chromium for headless operation — works reliably
+    // regardless of the host environment (e.g. Claude Desktop subprocess).
+    this.browser = await chromium.launch({
+      headless: true,
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+      ],
+    });
+
     this.context = await this.browser.newContext({
       storageState: AUTH_FILE,
     });
@@ -65,6 +76,8 @@ export class LinkedInBrowser {
     }
   }
 
+  // Used only by the login flow, which needs a headed real browser so the user
+  // can interact with LinkedIn's login page.
   async spawnAndConnect(headless: boolean): Promise<Browser> {
     const port = await this.findFreePort();
     const chromePath = this.findChromePath();
@@ -75,6 +88,9 @@ export class LinkedInBrowser {
       "--disable-background-networking",
       "--disable-sync",
       "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--disable-setuid-sandbox",
     ];
     if (headless) {
       args.unshift("--headless=new");
@@ -84,16 +100,20 @@ export class LinkedInBrowser {
       this.browserProcess = spawn(
         "flatpak",
         ["run", chromePath.id, ...args],
-        { stdio: ["ignore", "ignore", "ignore"] }
+        { stdio: ["ignore", "pipe", "pipe"] }
       );
     } else {
       this.browserProcess = spawn(chromePath.path, args, {
-        stdio: ["ignore", "ignore", "ignore"],
+        stdio: ["ignore", "pipe", "pipe"],
       });
     }
 
     this.browserProcess.on("error", (err) => {
       console.error("Browser process error:", err.message);
+    });
+    this.browserProcess.stderr?.on("data", (d: Buffer) => {
+      const line = d.toString().trim();
+      if (line) console.error("[browser]", line);
     });
 
     await this.waitForCDP(port);
