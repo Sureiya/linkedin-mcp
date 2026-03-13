@@ -227,27 +227,50 @@ export function registerJobTools(server: McpServer, browser: LinkedInBrowser) {
             ".job-details-jobs-unified-top-card__company-name, .jobs-unified-top-card__company-name"
           )?.textContent?.trim() ?? "Unknown";
 
-        // Location lives in the primary description container; take text before the first ·
+        // Primary description container holds: location · posted · applicants · ...
         const primaryDesc = document.querySelector(
           ".job-details-jobs-unified-top-card__primary-description-container"
         );
-        const location = primaryDesc
-          ? primaryDesc.textContent?.trim().split("·")[0].trim() ?? "Unknown"
-          : "Unknown";
+        const primaryParts = primaryDesc?.textContent?.trim().split("·").map(s => s.trim()) ?? [];
+        const location = primaryParts[0] ?? "Unknown";
+        const posted = primaryParts[1] ?? null;
+        // Applicants text may be followed by "Promoted by hirer" — strip that
+        const applicantsRaw = primaryParts[2] ?? null;
+        const applicants = applicantsRaw
+          ? applicantsRaw.replace(/Promoted.*$/i, "").trim() || null
+          : null;
+
+        // Salary — only present when employer provides it
+        const salary =
+          document.querySelector(
+            ".job-details-jobs-unified-top-card__salary-container, [class*='salary'] [class*='text']"
+          )?.textContent?.trim() || null;
+
+        // Easy Apply vs external application
+        const applyBtn = document.querySelector(".jobs-apply-button");
+        const isEasyApply = applyBtn?.textContent?.includes("Easy Apply") ?? false;
 
         const description =
           document.querySelector(
             ".jobs-description__content, .jobs-box__html-content"
-          )?.textContent?.trim() ?? "No description available";
+          )?.textContent?.trim().replace(/^About the job\s*/i, "") ?? "No description available";
 
-        return { title, company, location, description };
+        return { title, company, location, posted, applicants, salary, isEasyApply, description };
       });
+
+      const meta = [
+        `**Company:** ${job.company}`,
+        `**Location:** ${job.location}`,
+        job.posted ? `**Posted:** ${job.posted}` : null,
+        job.applicants ? `**Applicants:** ${job.applicants}` : null,
+        job.salary ? `**Salary:** ${job.salary}` : null,
+        `**Apply:** ${job.isEasyApply ? "Easy Apply (on LinkedIn)" : "External application"}`,
+        `**URL:** https://www.linkedin.com/jobs/view/${jobId}/`,
+      ].filter(Boolean).join("\n");
 
       const text = [
         `# ${job.title}`,
-        `**Company:** ${job.company}`,
-        `**Location:** ${job.location}`,
-        `**URL:** https://www.linkedin.com/jobs/view/${jobId}/`,
+        meta,
         "",
         "## Description",
         job.description,
